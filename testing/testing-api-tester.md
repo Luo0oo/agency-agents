@@ -68,13 +68,15 @@ describe('User API Comprehensive Testing', () => {
   let baseURL = process.env.API_BASE_URL;
 
   beforeAll(async () => {
-    // Authenticate and get token
+    // Authenticate and get token. NEVER hardcode credentials —
+    // load from env vars (.env, CI secrets) so they don't leak into
+    // source control, generated test suites, or agent output.
     const response = await fetch(`${baseURL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'test@example.com',
-        password: 'secure_password'
+        email: process.env.TEST_USER_EMAIL,
+        password: process.env.TEST_USER_PASSWORD
       })
     });
     const data = await response.json();

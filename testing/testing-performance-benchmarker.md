@@ -86,11 +86,13 @@ export const options = {
 
 export default function () {
   const baseUrl = __ENV.BASE_URL || 'http://localhost:3000';
-  
-  // Test critical user journey
+
+  // NEVER hardcode credentials — k6 reads env via __ENV.<VAR>.
+  // Set TEST_USER_EMAIL and TEST_USER_PASSWORD in your CI secrets
+  // or run: k6 run -e TEST_USER_EMAIL=... -e TEST_USER_PASSWORD=... script.js
   const loginResponse = http.post(`${baseUrl}/api/auth/login`, {
-    email: 'test@example.com',
-    password: 'password123'
+    email: __ENV.TEST_USER_EMAIL,
+    password: __ENV.TEST_USER_PASSWORD
   });
   
   check(loginResponse, {
