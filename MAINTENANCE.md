@@ -28,6 +28,8 @@ This is Luo0oo's personal-pack fork of [msitarzewski/agency-agents](https://gith
 | 2026-05-01 | `security/fixes-batch-1`       | #478           | Strip U+00AD soft hyphen from app-store-optimizer + mobile-app-builder; add `scripts/check-invisible-chars.sh` CI gate |
 | 2026-05-01 | `security/fixes-batch-1`       | #477           | Replace hardcoded `'secure_password'` / `'password123'` literals with env-var refs in api-tester + performance-benchmarker |
 | 2026-05-01 | `security/fixes-batch-1`       | #473           | Quote zk-steward frontmatter to satisfy YAML parser; add `scripts/check-frontmatter.sh` CI gate |
+| 2026-05-01 | `security/fixes-batch-1`       | (novel)        | Replace bypassable substring filter with AST whitelist `_compile_safe_lambda` in `engineering/engineering-ai-data-remediation-engineer.md` — original `eval()` gate could be defeated by string-prefix tricks like `getattr(__builtins__, '__imp'+'ort__')` |
+| 2026-05-01 | `security/fixes-batch-1`       | (PAI tooling)  | Add `scripts/normalize-for-pai.py` and `scripts/sync-to-pai.sh` for curated import into PAI's `~/.claude/agents/` (drops `vibe`/`tools`/`author`/`services`/`emoji`, strips dead `Instructions Reference` footers, adds `model:` field) |
 
 ## CI gates
 

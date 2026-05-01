@@ -137,14 +137,78 @@ def generate_fix_logic(sample_rows: list[str], column_name: str) -> dict:
     )
     result = json.loads(response['message']['content'])
 
-    # Safety gate — reject anything that isn't a simple lambda
-    forbidden = ['import', 'exec', 'eval', 'os.', 'subprocess']
+    # Substring check is FIRST-LINE defense only. Strings like
+    # `getattr(__builtins__, "__imp" + "ort__")` bypass it. The real gate
+    # is _compile_safe_lambda() below — an AST whitelist that rejects
+    # anything that isn't a lambda over a fixed allowlist of nodes/calls.
+    forbidden = ['import', 'exec', 'eval', 'os.', 'subprocess', '__']
     if not result['transformation'].startswith('lambda'):
         raise ValueError("Rejected: output must be a lambda function")
     if any(term in result['transformation'] for term in forbidden):
         raise ValueError("Rejected: forbidden term in lambda")
 
+    # AST-level validation runs at apply-time via _compile_safe_lambda.
     return result
+
+
+# AST whitelist — defense-in-depth, runs in apply_fix_to_cluster below.
+import ast
+
+_ALLOWED_NODES = {
+    ast.Expression, ast.Lambda, ast.arguments, ast.arg,
+    ast.Load, ast.Store, ast.Constant,
+    ast.Name, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
+    ast.Is, ast.IsNot, ast.And, ast.Or, ast.Not, ast.USub, ast.UAdd, ast.Invert,
+    ast.Subscript, ast.Slice, ast.List, ast.Tuple, ast.Dict, ast.Set,
+    ast.Call, ast.Attribute,
+}
+# Functions the lambda is allowed to call by bare name.
+_ALLOWED_CALLS = {
+    'str', 'int', 'float', 'bool', 'len', 'abs', 'round', 'min', 'max',
+    'sum', 'sorted', 'reversed', 'list', 'tuple', 'dict', 'set',
+    'isinstance', 'type',
+}
+# Allowed attribute methods on str/list/dict-typed values.
+_ALLOWED_METHODS = {
+    'upper', 'lower', 'strip', 'lstrip', 'rstrip', 'replace', 'split',
+    'startswith', 'endswith', 'find', 'count', 'title', 'capitalize',
+    'isdigit', 'isalpha', 'isalnum', 'isnumeric', 'join',
+    'get', 'keys', 'values', 'items',
+}
+
+def _compile_safe_lambda(src: str):
+    """Parse and compile a lambda string after AST whitelist validation.
+    Raises ValueError on any disallowed node, call, or attribute access.
+    """
+    tree = ast.parse(src, mode='eval')
+    if not isinstance(tree.body, ast.Lambda):
+        raise ValueError("Rejected: top-level expression must be a lambda")
+
+    for node in ast.walk(tree):
+        if type(node) not in _ALLOWED_NODES:
+            raise ValueError(f"Rejected: disallowed AST node {type(node).__name__}")
+
+        if isinstance(node, ast.Call):
+            func = node.func
+            # Allow bare-name calls from the allowlist: str(x), len(x), ...
+            if isinstance(func, ast.Name) and func.id in _ALLOWED_CALLS:
+                continue
+            # Allow method calls on values: x.upper(), x.replace(...)
+            if isinstance(func, ast.Attribute) and func.attr in _ALLOWED_METHODS:
+                continue
+            raise ValueError(f"Rejected: disallowed call target {ast.dump(func)}")
+
+        if isinstance(node, ast.Attribute) and node.attr not in _ALLOWED_METHODS:
+            raise ValueError(f"Rejected: disallowed attribute access .{node.attr}")
+
+        if isinstance(node, ast.Name) and node.id.startswith('__'):
+            raise ValueError(f"Rejected: dunder name access {node.id}")
+
+    # Compile in a minimal globals env: no builtins, no __import__.
+    code = compile(tree, '<sandbox>', 'eval')
+    return eval(code, {'__builtins__': {}}, {})
 ```
 
 ### Step 4 — Cluster-Wide Vectorized Execution
@@ -159,7 +223,7 @@ def apply_fix_to_cluster(df: pd.DataFrame, column: str, fix: dict) -> pd.DataFra
         df['quarantine_reason'] = f"Low confidence: {fix['confidence_score']}"
         return df
 
-    transform_fn = eval(fix['transformation'])  # safe — evaluated only after strict validation gate (lambda-only, no imports/exec/os)
+    transform_fn = _compile_safe_lambda(fix['transformation'])
     df[column] = df[column].map(transform_fn)
     df['validation_status'] = 'AI_FIXED'
     df['ai_reasoning'] = fix['reasoning']
